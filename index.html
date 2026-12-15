@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch (e) {}
+  </script>
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="مواعيد أم حمزة">
+  <title>مواعيد أم حمزة</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="./icons/icon-192.png" alt="" class="brand-icon" width="38" height="38">
+        <div>
+          <h1 class="app-title">مواعيد أم حمزة</h1>
+          <p id="todayDateLabel" class="app-subtitle">اليوم</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="installBtn" class="btn btn-soft" hidden>تثبيت التطبيق</button>
+        <button type="button" id="wakeLockBtn" class="icon-btn" aria-label="إبقاء الشاشة نشطة للتنبيهات" title="إبقاء الشاشة نشطة للتنبيهات" aria-pressed="false">
+          <span aria-hidden="true">🔔</span>
+        </button>
+        <button type="button" id="openSettingsBtn" class="icon-btn" aria-label="الإعدادات والمظهر والصوت" title="الإعدادات">
+          <span aria-hidden="true">⚙️</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <!-- ==================== TAB 1: MEDICINES ==================== -->
+    <section id="tab-meds" class="tab-panel active" aria-labelledby="nav-meds">
+      <div class="hero-card">
+        <div class="hero-row">
+          <div>
+            <span class="hero-kicker">الجرعة القادمة</span>
+            <h2 id="nextDoseTitle" class="hero-title">لا توجد جرعات قادمة اليوم</h2>
+            <p id="nextDoseSub" class="hero-sub">أضيفي مواعيد أدوية حمزة ونورهان للتذكير الصوتي التلقائي</p>
+          </div>
+          <button type="button" id="openAddMedBtn" class="btn btn-primary">+ دواء جديد</button>
+        </div>
+        <div id="notifBanner" class="inline-tip" hidden>
+          <span>لتفعيل إشعارات المتصفح والتنبيه الصوتي بانتظام:</span>
+          <button type="button" id="enableNotifBtn" class="btn btn-sm btn-primary">تفعيل التنبيهات</button>
+        </div>
+      </div>
+
+      <div class="filter-bar" role="group" aria-label="تصفية حسب الاسم">
+        <div id="childFilterChips" class="chips-row"></div>
+      </div>
+
+      <section class="section-block">
+        <div class="section-head">
+          <h2>جرعات اليوم</h2>
+          <span id="todayProgressBadge" class="badge">0 / 0</span>
+        </div>
+        <div id="todayDosesList" class="cards-list"></div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-head">
+          <h2>الأدوية المسجلة</h2>
+          <span id="medsCountBadge" class="badge badge-muted">0</span>
+        </div>
+        <div id="medsList" class="cards-list"></div>
+      </section>
+    </section>
+
+    <!-- ==================== TAB 2: AZKAR ==================== -->
+    <section id="tab-azkar" class="tab-panel" aria-labelledby="nav-azkar" hidden>
+      <div class="azkar-cats" role="tablist" aria-label="أقسام الأذكار">
+        <button type="button" class="chip active" data-azkar-cat="morning">أذكار الصباح</button>
+        <button type="button" class="chip" data-azkar-cat="evening">أذكار المساء</button>
+        <button type="button" class="chip" data-azkar-cat="kids">تحصين الأولاد</button>
+        <button type="button" class="chip" data-azkar-cat="sleep">أذكار النوم</button>
+      </div>
+
+      <div class="azkar-summary-card">
+        <div class="azkar-summary-top">
+          <div>
+            <h2 id="azkarCatTitle">أذكار الصباح</h2>
+            <p id="azkarCatSubtitle" class="muted-text"></p>
+          </div>
+          <button type="button" id="resetAzkarBtn" class="btn btn-sm btn-outline">تصفير القسم</button>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div id="azkarProgressBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <p id="azkarProgressText" class="progress-label">0 من 0 مكتمل</p>
+      </div>
+
+      <div id="azkarList" class="cards-list"></div>
+    </section>
+
+    <!-- ==================== TAB 3: TASBIH ==================== -->
+    <section id="tab-tasbih" class="tab-panel" aria-labelledby="nav-tasbih" hidden>
+      <div class="tasbih-card">
+        <div class="tasbih-phrase-row">
+          <label for="tasbihPhraseSelect" class="sr-only">اختر الذكر</label>
+          <select id="tasbihPhraseSelect" class="form-control">
+            <option value="سبحان الله">سبحان الله</option>
+            <option value="الحمد لله">الحمد لله</option>
+            <option value="الله أكبر">الله أكبر</option>
+            <option value="لا إله إلا الله">لا إله إلا الله</option>
+            <option value="أستغفر الله العظيم">أستغفر الله العظيم</option>
+            <option value="اللهم صلِّ وسلم على نبينا محمد">اللهم صلِّ وسلم على نبينا محمد</option>
+            <option value="لا حول ولا قوة إلا بالله">لا حول ولا قوة إلا بالله</option>
+          </select>
+          <label for="tasbihTargetSelect" class="sr-only">الهدف</label>
+          <select id="tasbihTargetSelect" class="form-control target-select">
+            <option value="33">الهدف: 33</option>
+            <option value="100">الهدف: 100</option>
+            <option value="0">مفتوح</option>
+          </select>
+        </div>
+
+        <button type="button" id="tasbihTapBtn" class="tasbih-circle" aria-label="اضغط للتسبيح">
+          <span id="tasbihActivePhrase" class="tasbih-phrase">سبحان الله</span>
+          <strong id="tasbihCountDisplay" class="tasbih-count">0</strong>
+          <span id="tasbihTargetDisplay" class="tasbih-target">الهدف: 33</span>
+        </button>
+
+        <div class="tasbih-footer">
+          <div class="tasbih-stat">
+            <span>إجمالي اليوم</span>
+            <strong id="tasbihTodayTotal">0</strong>
+          </div>
+          <div class="tasbih-actions">
+            <button type="button" id="tasbihResetBtn" class="btn btn-outline">تصفير العداد</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: NOTES & APPOINTMENTS ==================== -->
+    <section id="tab-notes" class="tab-panel" aria-labelledby="nav-notes" hidden>
+      <div class="section-head">
+        <h2>مفكرة ومواعيد الأسرة</h2>
+        <button type="button" id="openAddNoteBtn" class="btn btn-primary">+ ميعاد / ملاحظة</button>
+      </div>
+      <div id="notesList" class="cards-list"></div>
+    </section>
+  </main>
+
+  <!-- ==================== BOTTOM NAVIGATION ==================== -->
+  <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+    <button type="button" id="nav-meds" class="nav-btn active" data-tab="tab-meds" aria-current="page">
+      <span class="nav-ico" aria-hidden="true">💊</span>
+      <span>الأدوية</span>
+    </button>
+    <button type="button" id="nav-azkar" class="nav-btn" data-tab="tab-azkar">
+      <span class="nav-ico" aria-hidden="true">🤲</span>
+      <span>الأذكار</span>
+    </button>
+    <button type="button" id="nav-tasbih" class="nav-btn" data-tab="tab-tasbih">
+      <span class="nav-ico" aria-hidden="true">📿</span>
+      <span>السبحة</span>
+    </button>
+    <button type="button" id="nav-notes" class="nav-btn" data-tab="tab-notes">
+      <span class="nav-ico" aria-hidden="true">📝</span>
+      <span>المفكرة</span>
+    </button>
+  </nav>
+
+  <!-- ==================== MODAL: ADD / EDIT MEDICINE ==================== -->
+  <dialog id="medDialog" class="app-dialog" aria-labelledby="medDialogTitle" closedby="any">
+    <div class="dialog-header">
+      <h1 id="medDialogTitle">إضافة دواء جديد</h1>
+      <button type="button" class="icon-btn close-dialog-btn" data-close="medDialog" aria-label="إغلاق">
+        <span aria-hidden="true">✕</span>
+      </button>
+    </div>
+    <form id="medForm" class="dialog-body">
+      <input type="hidden" id="medEditId">
+
+      <div class="form-group">
+        <label for="medChildInput">لمن هذا الدواء؟</label>
+        <div id="medChildQuickChips" class="chips-row compact"></div>
+        <input type="text" id="medChildInput" class="form-control" placeholder="اكتبي الاسم (مثلاً: حمزة أو نورهان)" required autofocus>
+      </div>
+
+      <div class="form-group">
+        <label for="medNameInput">اسم الدواء</label>
+        <input type="text" id="medNameInput" class="form-control" placeholder="مثلاً: دواء البرد، خافض حرارة" required>
+      </div>
+
+      <div class="form-group">
+        <label for="medDoseInput">الجرعة أو ملاحظة (اختياري)</label>
+        <input type="text" id="medDoseInput" class="form-control" placeholder="مثلاً: 5 مل بعد الأكل">
+      </div>
+
+      <div class="form-group">
+        <label>طريقة تحديد المواعيد</label>
+        <div class="segmented">
+          <button type="button" class="seg-btn active" data-sched-mode="interval">كل عدد ساعات</button>
+          <button type="button" class="seg-btn" data-sched-mode="custom">مواعيد محددة</button>
+        </div>
+      </div>
+
+      <div id="intervalModeBox" class="mode-box">
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="medIntervalHours">التكرار</label>
+            <select id="medIntervalHours" class="form-control">
+              <option value="4">كل 4 ساعات</option>
+              <option value="6">كل 6 ساعات</option>
+              <option value="8" selected>كل 8 ساعات</option>
+              <option value="12">كل 12 ساعة</option>
+              <option value="24">مرة واحدة يومياً</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="medFirstTime">وقت أول جرعة</label>
+            <input type="time" id="medFirstTime" class="form-control" value="08:00" required>
+          </div>
+        </div>
+        <p id="intervalPreview" class="preview-times"></p>
+      </div>
+
+      <div id="customModeBox" class="mode-box" hidden>
+        <div id="customTimesContainer" class="custom-times-list"></div>
+        <button type="button" id="addCustomTimeBtn" class="btn btn-sm btn-outline">+ إضافة ميعاد آخر</button>
+      </div>
+
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="medDaysInput">مدة العلاج (أيام)</label>
+          <input type="number" id="medDaysInput" class="form-control" min="1" max="365" value="5" placeholder="مثلاً 5">
+        </div>
+        <div class="form-group">
+          <label for="medVoicePreviewBtn">تجربة التنبيه الصوتي</label>
+          <button type="button" id="medVoicePreviewBtn" class="btn btn-soft full-w">🔊 سماع النطق</button>
+        </div>
+      </div>
+
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" data-close="medDialog">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ الدواء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ==================== MODAL: ADD / EDIT NOTE ==================== -->
+  <dialog id="noteDialog" class="app-dialog" aria-labelledby="noteDialogTitle" closedby="any">
+    <div class="dialog-header">
+      <h1 id="noteDialogTitle">ميعاد أو ملاحظة جديدة</h1>
+      <button type="button" class="icon-btn close-dialog-btn" data-close="noteDialog" aria-label="إغلاق">
+        <span aria-hidden="true">✕</span>
+      </button>
+    </div>
+    <form id="noteForm" class="dialog-body">
+      <input type="hidden" id="noteEditId">
+      <div class="form-group">
+        <label for="noteTitleInput">العنوان</label>
+        <input type="text" id="noteTitleInput" class="form-control" placeholder="مثلاً: كشف دكتور الأطفال لحمزة" required autofocus>
+      </div>
+      <div class="form-group">
+        <label for="noteDetailsInput">التفاصيل (اختياري)</label>
+        <textarea id="noteDetailsInput" class="form-control" rows="3" placeholder="أي تفاصيل أو طلبات مهمة..."></textarea>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label for="noteDateInput">التاريخ (اختياري)</label>
+          <input type="date" id="noteDateInput" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="noteTimeInput">وقت التنبيه (اختياري)</label>
+          <input type="time" id="noteTimeInput" class="form-control">
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-outline" data-close="noteDialog">إلغاء</button>
+        <button type="submit" class="btn btn-primary">حفظ</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ==================== MODAL: ACTIVE ALARM ==================== -->
+  <dialog id="alarmDialog" class="app-dialog alarm-dialog" aria-labelledby="alarmDialogTitle" closedby="none">
+    <div class="alarm-content">
+      <div class="alarm-pulse" aria-hidden="true">⏰</div>
+      <span class="alarm-kicker">حان الآن الميعاد</span>
+      <h1 id="alarmDialogTitle" class="alarm-title">ميعاد الدواء</h1>
+      <p id="alarmDialogSub" class="alarm-sub"></p>
+      <div class="alarm-actions">
+        <button type="button" id="alarmSpeakAgainBtn" class="btn btn-soft full-w">🔊 إعادة قراءة التنبيه</button>
+        <button type="button" id="alarmSnoozeBtn" class="btn btn-outline full-w">⏰ تأجيل 10 دقائق</button>
+        <button type="button" id="alarmDoneBtn" class="btn btn-primary full-w" autofocus>✅ تم أخذ الجرعة</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODAL: SETTINGS ==================== -->
+  <dialog id="settingsDialog" class="app-dialog" aria-labelledby="settingsDialogTitle" closedby="any">
+    <div class="dialog-header">
+      <h1 id="settingsDialogTitle">الإعدادات</h1>
+      <button type="button" class="icon-btn close-dialog-btn" data-close="settingsDialog" aria-label="إغلاق">
+        <span aria-hidden="true">✕</span>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="setting-group">
+        <h2>المظهر</h2>
+        <div class="segmented" role="group" aria-label="اختيار المظهر">
+          <button type="button" class="seg-btn" data-theme-val="system">تلقائي</button>
+          <button type="button" class="seg-btn" data-theme-val="light">نهاري</button>
+          <button type="button" class="seg-btn" data-theme-val="dark">ليلي</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <h2>الصوت والنطق العربي</h2>
+        <label class="toggle-row">
+          <input type="checkbox" id="settingVoiceEnabled" checked>
+          <span>نطق اسم الدواء والطفل بصوت عربي عند التنبيه</span>
+        </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="settingChimeEnabled" checked>
+          <span>تشغيل نغمة رنين قبل النطق</span>
+        </label>
+        <button type="button" id="testVoiceGlobalBtn" class="btn btn-soft full-w">🔊 تجربة صوت التنبيه الآن</button>
+      </div>
+
+      <div class="setting-group">
+        <h2>أسماء الأولاد والأسرة</h2>
+        <div id="settingsChildrenList" class="chips-row"></div>
+        <div class="inline-add-row">
+          <input type="text" id="newChildNameInput" class="form-control" placeholder="إضافة اسم جديد...">
+          <button type="button" id="addChildNameBtn" class="btn btn-primary">إضافة</button>
+        </div>
+      </div>
+
+      <div class="setting-group info-box">
+        <p><strong>معلومة مهمة:</strong> التنبيه الصوتي المنطوق يعمل طول ما التطبيق مفتوح. لضمان التنبيه حتى والموبايل مقفول تماماً، استخدمي زر <strong>«تقويم الموبايل»</strong> الموجود بجانب كل دواء.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./azkar-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
