@@ -228,6 +228,10 @@
             <input type="time" id="medFirstTime" class="form-control" value="08:00" required>
           </div>
         </div>
+        <label class="toggle-row">
+          <input type="checkbox" id="medWakingOnly" checked>
+          <span>تجنب أوقات النوم (١٢ ص – ٦ ص)</span>
+        </label>
         <p id="intervalPreview" class="preview-times"></p>
       </div>
 
@@ -293,7 +297,7 @@
   <dialog id="alarmDialog" class="app-dialog alarm-dialog" aria-labelledby="alarmDialogTitle" closedby="none">
     <div class="alarm-content">
       <div class="alarm-pulse" aria-hidden="true">⏰</div>
-      <span class="alarm-kicker">حان الآن الميعاد</span>
+      <span id="alarmKicker" class="alarm-kicker">حان الآن الميعاد</span>
       <h1 id="alarmDialogTitle" class="alarm-title">ميعاد الدواء</h1>
       <p id="alarmDialogSub" class="alarm-sub"></p>
       <div class="alarm-actions">
@@ -342,6 +346,16 @@
           <input type="text" id="newChildNameInput" class="form-control" placeholder="إضافة اسم جديد...">
           <button type="button" id="addChildNameBtn" class="btn btn-primary">إضافة</button>
         </div>
+      </div>
+
+      <div class="setting-group">
+        <h2>النسخ الاحتياطي</h2>
+        <p class="muted-text">البيانات محفوظة على الجهاز ده بس. خدي نسخة احتياطية قبل ما تغيّري الموبايل أو تمسحي بيانات المتصفح.</p>
+        <div class="backup-actions">
+          <button type="button" id="exportBackupBtn" class="btn btn-soft full-w">⬇️ تنزيل نسخة احتياطية</button>
+          <button type="button" id="importBackupBtn" class="btn btn-outline full-w">⬆️ استرجاع من ملف</button>
+        </div>
+        <input type="file" id="importBackupInput" accept="application/json,.json" hidden>
       </div>
 
       <div class="setting-group info-box">
