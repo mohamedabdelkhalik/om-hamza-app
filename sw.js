@@ -34,9 +34,16 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   // Network-first for HTML/JS/CSS so updates apply automatically when online,
-  // with instant fallback to cache when offline.
+  // with instant fallback to cache when offline. Shell files are fetched with
+  // cache: 'no-store' because GitHub Pages serves them with max-age=600, and a
+  // stale app.js next to fresh HTML breaks the page.
+  const url = new URL(event.request.url);
+  const isShell =
+    url.origin === self.location.origin &&
+    (event.request.mode === 'navigate' || /\.(?:html|js|css|webmanifest)$/i.test(url.pathname));
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, isShell ? { cache: 'no-store' } : undefined)
       .then((response) => {
         if (response && response.status === 200) {
           const copy = response.clone();
