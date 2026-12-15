@@ -753,6 +753,11 @@ p, li {
   font-size: 0.95rem;
 }
 
+.backup-actions {
+  display: grid;
+  gap: 0.5rem;
+}
+
 .form-row-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
