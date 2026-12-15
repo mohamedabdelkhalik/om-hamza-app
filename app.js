@@ -3,6 +3,10 @@
 
   const STORAGE_KEY = 'om_hamza_app_v1';
   const DEFAULT_CHILDREN = ['حمزة', 'نورهان'];
+  const BACKUP_VERSION = 1;
+  const REPEAT_ALERT_MS = 5 * 60 * 1000; // re-ring an unconfirmed dose every 5 minutes
+  const WAKING_START_MINS = 6 * 60; // 06:00
+  const WAKING_END_MINS = 24 * 60; // midnight (exclusive)
 
   function getTodayKey() {
     const d = new Date();
@@ -116,8 +120,8 @@
     return `${h}:${m}`;
   }
 
-  function computeIntervalTimes(startTime, intervalHours) {
-    if (!startTime) return [];
+  function computeIntervalTimes(startTime, intervalHours, wakingOnly) {
+    if (!startTime) return { times: [], excluded: [] };
     const startMins = parseMinutes(startTime);
     const step = Math.max(1, Number(intervalHours) || 8) * 60;
     const count = Math.floor(1440 / step);
@@ -125,7 +129,14 @@
     for (let i = 0; i < count; i++) {
       set.add(minutesToHHMM(startMins + i * step));
     }
-    return Array.from(set).sort();
+    const all = Array.from(set).sort();
+    if (!wakingOnly) return { times: all, excluded: [] };
+    const times = all.filter((t) => {
+      const m = parseMinutes(t);
+      return m >= WAKING_START_MINS && m < WAKING_END_MINS;
+    });
+    const excluded = all.filter((t) => times.indexOf(t) === -1);
+    return { times, excluded };
   }
 
   function buildMedicineSpeechText(med) {
@@ -593,9 +604,18 @@
   function updateIntervalPreview() {
     const start = document.getElementById('medFirstTime').value || '08:00';
     const interval = document.getElementById('medIntervalHours').value || '8';
-    const times = computeIntervalTimes(start, interval);
-    document.getElementById('intervalPreview').textContent =
-      `المواعيد اليومية: ${times.map(formatTimeAr).join(' • ')}`;
+    const wakingOnly = document.getElementById('medWakingOnly').checked;
+    const result = computeIntervalTimes(start, interval, wakingOnly);
+    const el = document.getElementById('intervalPreview');
+    if (result.times.length === 0) {
+      el.textContent = 'كل المواعيد وقعت في وقت النوم — ألغي «تجنب أوقات النوم» أو خففي التكرار';
+      return;
+    }
+    let text = `المواعيد اليومية: ${result.times.map(formatTimeAr).join(' • ')}`;
+    if (result.excluded.length > 0) {
+      text += ` (تم استبعاد ${result.excluded.map(formatTimeAr).join(' • ')} — وقت النوم)`;
+    }
+    el.textContent = text;
   }
 
   function setSchedMode(mode) {
@@ -642,6 +662,8 @@
       setSchedMode('interval');
       document.getElementById('medIntervalHours').value = med && med.intervalHours ? String(med.intervalHours) : '8';
       document.getElementById('medFirstTime').value = med && med.firstTime ? med.firstTime : '08:00';
+      document.getElementById('medWakingOnly').checked =
+        med && typeof med.wakingOnly === 'boolean' ? med.wakingOnly : true;
       addCustomTimeRow('08:00');
       addCustomTimeRow('20:00');
       updateIntervalPreview();
@@ -815,6 +837,8 @@
     activeAlarm = alarmObj;
     const dlg = document.getElementById('alarmDialog');
     document.getElementById('alarmDialogTitle').textContent = alarmObj.title;
+    const kicker = document.getElementById('alarmKicker');
+    if (kicker) kicker.textContent = alarmObj.isLate ? 'فات الميعاد' : 'حان الآن الميعاد';
     document.getElementById('alarmDialogSub').textContent = alarmObj.sub;
     document.getElementById('alarmDoneBtn').textContent = alarmObj.type === 'med' ? '✅ تم أخذ الجرعة' : '✅ تم الاطلاع';
 
@@ -840,37 +864,55 @@
     activeAlarm = null;
   }
 
-  function checkDueAlarms() {
+  // A dose added today with a time that already passed is not a missed dose:
+  // the medicine did not exist yet. Older medicines (no createdAt) always qualify.
+  function doseWasAlreadyScheduled(med, time) {
+    if (!med.createdAt) return true;
+    const doseMoment = new Date(`${getTodayKey()}T${time}:00`).getTime();
+    return doseMoment >= Number(med.createdAt);
+  }
+
+  // Rings for every dose whose time has already come today and is still untaken,
+  // including doses missed while the app was closed or the phone was locked.
+  // `force` re-rings unconfirmed doses right away (on open / on returning to the app).
+  function checkDueAlarms(force) {
     if (activeAlarm) return;
     const now = new Date();
     const today = getTodayKey();
-    const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nowMins = now.getHours() * 60 + now.getMinutes();
     const nowTs = Date.now();
 
     // 1. Check medicines
     for (const med of state.medicines) {
       if (!isMedicineActiveToday(med)) continue;
-      for (const time of med.times || []) {
+      const dueTimes = (med.times || [])
+        .filter((time) => parseMinutes(time) <= nowMins)
+        .filter((time) => doseWasAlreadyScheduled(med, time))
+        .sort((a, b) => parseMinutes(a) - parseMinutes(b));
+
+      for (const time of dueTimes) {
         const logKey = `${today}|${med.id}|${time}`;
         const log = state.doseLogs[logKey];
         if (log && log.status === 'done') continue;
+        if (log && log.status === 'snoozed' && log.snoozeUntil && nowTs < log.snoozeUntil) continue;
+        if (log && log.status === 'triggered' && !force && nowTs - (log.triggeredAt || 0) < REPEAT_ALERT_MS) continue;
 
-        const isSnoozeDue = log && log.status === 'snoozed' && log.snoozeUntil && nowTs >= log.snoozeUntil;
-        const isExactDue = !log && time === nowHHMM;
-
-        if (isSnoozeDue || isExactDue) {
-          state.doseLogs[logKey] = { status: 'triggered', triggeredAt: nowTs };
-          saveState();
-          const speechText = buildMedicineSpeechText(med);
-          triggerAlarmModal({
-            type: 'med',
-            logKey,
-            title: `ميعاد ${med.name} ل${med.childName}`,
-            sub: `${formatTimeAr(time)}${med.dose ? ` • ${med.dose}` : ''}`,
-            speechText
-          });
-          return;
-        }
+        const lateBy = nowMins - parseMinutes(time);
+        const isLate = lateBy >= 1;
+        state.doseLogs[logKey] = { status: 'triggered', triggeredAt: nowTs };
+        saveState();
+        const speechText = isLate
+          ? `فات ميعاد ${med.name} ل${med.childName}${med.dose ? `، الجرعة ${med.dose}` : ''}`
+          : buildMedicineSpeechText(med);
+        triggerAlarmModal({
+          type: 'med',
+          logKey,
+          title: isLate ? `فات ميعاد ${med.name} ل${med.childName}` : `ميعاد ${med.name} ل${med.childName}`,
+          sub: `${formatTimeAr(time)}${med.dose ? ` • ${med.dose}` : ''}${isLate ? ' • الجرعة متأخرة' : ''}`,
+          isLate,
+          speechText
+        });
+        return;
       }
     }
 
@@ -879,24 +921,23 @@
       if (note.done || !note.time) continue;
       const targetDate = note.date || today;
       if (targetDate !== today) continue;
+      if (parseMinutes(note.time) > nowMins) continue;
+      if (note.snoozeUntil && nowTs < note.snoozeUntil) continue;
+      if (note.alerted && (!force || nowTs - (note.alertedAt || 0) < REPEAT_ALERT_MS)) continue;
 
-      const isSnoozeDue = note.snoozeUntil && nowTs >= note.snoozeUntil;
-      const isExactDue = !note.alerted && note.time === nowHHMM;
-
-      if (isSnoozeDue || isExactDue) {
-        note.alerted = true;
-        delete note.snoozeUntil;
-        saveState();
-        const speechText = `تنبيه ميعاد، ${note.title}`;
-        triggerAlarmModal({
-          type: 'note',
-          noteId: note.id,
-          title: note.title,
-          sub: note.details || formatTimeAr(note.time),
-          speechText
-        });
-        return;
-      }
+      note.alerted = true;
+      note.alertedAt = nowTs;
+      delete note.snoozeUntil;
+      saveState();
+      const speechText = `تنبيه ميعاد، ${note.title}`;
+      triggerAlarmModal({
+        type: 'note',
+        noteId: note.id,
+        title: note.title,
+        sub: note.details || formatTimeAr(note.time),
+        speechText
+      });
+      return;
     }
   }
 
@@ -934,6 +975,75 @@
       return;
     }
     banner.hidden = Notification.permission === 'granted' || Notification.permission === 'denied';
+  }
+
+  // ==================== BACKUP (EXPORT / IMPORT) ====================
+  function exportBackup() {
+    try {
+      const payload = {
+        app: 'om-hamza-app',
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        state
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `om-hamza-backup-${getTodayKey()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('تم تنزيل النسخة الاحتياطية — احتفظي بالملف في مكان آمن');
+    } catch (e) {
+      showToast('تعذر إنشاء النسخة الاحتياطية');
+    }
+  }
+
+  function importBackupFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      let incoming = null;
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        incoming = parsed && parsed.state ? parsed.state : parsed;
+      } catch (e) {
+        showToast('الملف مش نسخة احتياطية صالحة');
+        return;
+      }
+      if (!incoming || !Array.isArray(incoming.medicines) || !Array.isArray(incoming.notes)) {
+        showToast('الملف مش نسخة احتياطية صالحة');
+        return;
+      }
+      const medCount = incoming.medicines.length;
+      const noteCount = incoming.notes.length;
+      if (!confirm(`هيتم استبدال البيانات الحالية بـ ${medCount} دواء و${noteCount} ملاحطة من الملف. متابعة؟`)) {
+        return;
+      }
+      const base = defaultState();
+      state = {
+        ...base,
+        ...incoming,
+        children: Array.isArray(incoming.children) && incoming.children.length > 0 ? incoming.children : [...DEFAULT_CHILDREN],
+        medicines: incoming.medicines,
+        doseLogs: incoming.doseLogs && typeof incoming.doseLogs === 'object' ? incoming.doseLogs : {},
+        notes: incoming.notes,
+        azkarProgress: incoming.azkarProgress || base.azkarProgress,
+        tasbih: { ...base.tasbih, ...(incoming.tasbih || {}) },
+        settings: { ...base.settings, ...(incoming.settings || {}) }
+      };
+      saveState();
+      renderMedicinesUI();
+      renderAzkar();
+      renderTasbih();
+      renderNotes();
+      const dlg = document.getElementById('settingsDialog');
+      if (dlg.open) dlg.close();
+      showToast('تم استرجاع النسخة الاحتياطية ✅');
+    };
+    reader.onerror = () => showToast('تعذر قراءة الملف');
+    reader.readAsText(file);
   }
 
   // ==================== INIT & EVENT WIRING ====================
@@ -980,6 +1090,7 @@
       btn.addEventListener('click', () => setSchedMode(btn.dataset.schedMode));
     });
     document.getElementById('medIntervalHours').addEventListener('change', updateIntervalPreview);
+    document.getElementById('medWakingOnly').addEventListener('change', updateIntervalPreview);
     document.getElementById('medFirstTime').addEventListener('input', updateIntervalPreview);
     document.getElementById('addCustomTimeBtn').addEventListener('click', () => addCustomTimeRow('14:00'));
 
@@ -1001,10 +1112,17 @@
       let times = [];
       let intervalHours = null;
       let firstTime = null;
+      let wakingOnly = false;
       if (activeSchedMode === 'interval') {
         intervalHours = Number(document.getElementById('medIntervalHours').value) || 8;
         firstTime = document.getElementById('medFirstTime').value || '08:00';
-        times = computeIntervalTimes(firstTime, intervalHours);
+        wakingOnly = document.getElementById('medWakingOnly').checked;
+        const computed = computeIntervalTimes(firstTime, intervalHours, wakingOnly);
+        times = computed.times;
+        if (times.length === 0) {
+          showToast('كل المواعيد وقعت في وقت النوم — ألغي «تجنب أوقات النوم» أو خففي التكرار');
+          return;
+        }
       } else {
         times = Array.from(document.querySelectorAll('.custom-time-input'))
           .map((i) => i.value)
@@ -1033,6 +1151,7 @@
             mode: activeSchedMode,
             intervalHours,
             firstTime,
+            wakingOnly,
             times
           };
         }
@@ -1045,9 +1164,11 @@
           dose,
           days,
           startDate: getTodayKey(),
+          createdAt: Date.now(),
           mode: activeSchedMode,
           intervalHours,
           firstTime,
+          wakingOnly,
           times,
           paused: false
         });
@@ -1209,6 +1330,16 @@
       inp.value = '';
     });
 
+    // Backup (export / import)
+    document.getElementById('exportBackupBtn').addEventListener('click', exportBackup);
+    const importInput = document.getElementById('importBackupInput');
+    document.getElementById('importBackupBtn').addEventListener('click', () => importInput.click());
+    importInput.addEventListener('change', () => {
+      const file = importInput.files && importInput.files[0];
+      if (file) importBackupFile(file);
+      importInput.value = '';
+    });
+
     // PWA Install Prompt
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
@@ -1247,8 +1378,11 @@
       renderMedicinesUI();
     }, 10000);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) checkDueAlarms();
+      if (!document.hidden) checkDueAlarms(true);
     });
+
+    // Catch up on anything missed while the app was closed
+    checkDueAlarms(true);
   }
 
   document.addEventListener('DOMContentLoaded', init);
