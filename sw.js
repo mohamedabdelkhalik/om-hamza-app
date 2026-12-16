@@ -4,7 +4,10 @@
    served cache-first with a background refresh. */
 
 const CACHE_VERSION = 'v2';
-const CACHE_NAME = 'om-hamza-pwa-' + CACHE_VERSION;
+// Cache names are per-origin, so another app on this same domain keeps its own
+// caches. Only this app's caches are ever deleted below.
+const CACHE_PREFIX = 'om-hamza-pwa-';
+const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 // The complete app shell: markup, styles, data, logic, manifest and icons.
 // The chime is synthesised with the Web Audio API and the reminder is spoken by
@@ -60,7 +63,9 @@ self.addEventListener('activate', (event) => {
     (async () => {
       const keys = await caches.keys();
       await Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
       );
       await self.clients.claim();
     })()
